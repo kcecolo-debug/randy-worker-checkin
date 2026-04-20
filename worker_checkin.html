@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Worker Check-In / Check-Out</title>
+<style>
+:root {
+--bg: #0f172a;
+--panel: #111827;
+--border: #1f2937;
+--text: #e5e7eb;
+--muted: #94a3b8;
+--accent: #38bdf8;
+--accent-2: #0ea5e9;
+--success: #22c55e;
+--danger: #ef4444;
+--radius: 16px;
+}
+
+* {
+box-sizing: border-box;
+}
+
+body {
+margin: 0;
+font-family: Arial, sans-serif;
+background: linear-gradient(180deg, #09111d 0%, var(--bg) 100%);
+color: var(--text);
+min-height: 100vh;
+display: flex;
+align-items: center;
+justify-content: center;
+padding: 20px;
+}
+
+.card {
+width: 100%;
+max-width: 440px;
+background: var(--panel);
+border: 1px solid var(--border);
+border-radius: var(--radius);
+padding: 24px;
+}
+
+h1 {
+margin: 0 0 8px;
+font-size: 24px;
+}
+
+p {
+margin: 0 0 20px;
+color: var(--muted);
+font-size: 14px;
+}
+
+.jobsite-box {
+margin-bottom: 18px;
+padding: 12px 14px;
+border: 1px solid var(--border);
+border-radius: 12px;
+background: rgba(255,255,255,0.03);
+font-weight: 700;
+}
+
+.field {
+margin-bottom: 16px;
+}
+
+label {
+display: block;
+margin-bottom: 8px;
+font-size: 14px;
+font-weight: 700;
+}
+
+select,
+button {
+width: 100%;
+padding: 14px;
+border-radius: 12px;
+border: 1px solid var(--border);
+font-size: 15px;
+}
+
+select {
+background: #0b1220;
+color: var(--text);
+}
+
+.actions {
+display: grid;
+grid-template-columns: 1fr 1fr;
+gap: 10px;
+margin-bottom: 18px;
+}
+
+.action-btn {
+cursor: pointer;
+background: #0b1220;
+color: var(--text);
+font-weight: 700;
+}
+
+.action-btn.active {
+background: linear-gradient(180deg, var(--accent) 0%, var(--accent-2) 100%);
+color: #082032;
+border-color: transparent;
+}
+
+.submit-btn {
+cursor: pointer;
+background: linear-gradient(180deg, var(--accent) 0%, var(--accent-2) 100%);
+color: #082032;
+font-weight: 800;
+border-color: transparent;
+}
+
+.submit-btn:disabled {
+opacity: 0.6;
+cursor: not-allowed;
+}
+
+.message {
+margin-top: 16px;
+padding: 12px 14px;
+border-radius: 12px;
+font-size: 14px;
+display: none;
+}
+
+.message.success {
+display: block;
+background: rgba(34, 197, 94, 0.12);
+color: #86efac;
+border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+.message.error {
+display: block;
+background: rgba(239, 68, 68, 0.12);
+color: #fca5a5;
+border: 1px solid rgba(239, 68, 68, 0.3);
+}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Worker Check-In / Check-Out</h1>
+<p>Scan the site QR code, choose your name, then submit your action.</p>
+
+<div class="jobsite-box">
+Jobsite: <span id="jobsite-label">Loading...</span>
+</div>
+
+<div class="field">
+<label for="worker-name">Worker name</label>
+<select id="worker-name">
+<option value="">Select your name</option>
+<option value="Mo">Mo</option>
+<option value="John">John</option>
+<option value="Mike">Mike</option>
+<option value="Alex">Alex</option>
+<option value="Paul">Paul</option>
+</select>
+</div>
+
+<div class="field">
+<label>Action</label>
+<div class="actions">
+<button type="button" id="btn-in" class="action-btn active">Check IN</button>
+<button type="button" id="btn-out" class="action-btn">Check OUT</button>
+</div>
+</div>
+
+<button id="submit-btn" class="submit-btn">Submit</button>
+
+<div id="message-box" class="message"></div>
+</div>
+
+<script>
+const WEBHOOK_URL = "http://localhost:5678/webhook-test/worker-scan";
+
+const params = new URLSearchParams(window.location.search);
+const jobsite = params.get("site") || "Unknown Site";
+
+const jobsiteLabel = document.getElementById("jobsite-label");
+const workerName = document.getElementById("worker-name");
+const btnIn = document.getElementById("btn-in");
+const btnOut = document.getElementById("btn-out");
+const submitBtn = document.getElementById("submit-btn");
+const messageBox = document.getElementById("message-box");
+
+let selectedAction = "IN";
+
+jobsiteLabel.textContent = jobsite;
+
+function setAction(action) {
+selectedAction = action;
+btnIn.classList.toggle("active", action === "IN");
+btnOut.classList.toggle("active", action === "OUT");
+}
+
+function showMessage(text, type) {
+messageBox.textContent = text;
+messageBox.className = `message ${type}`;
+}
+
+btnIn.addEventListener("click", () => setAction("IN"));
+btnOut.addEventListener("click", () => setAction("OUT"));
+
+submitBtn.addEventListener("click", async () => {
+const worker = workerName.value;
+
+if (!worker) {
+showMessage("Please select your name.", "error");
+return;
+}
+
+if (!jobsite || jobsite === "Unknown Site") {
+showMessage("Jobsite not found in QR code.", "error");
+return;
+}
+
+submitBtn.disabled = true;
+submitBtn.textContent = "Submitting...";
+messageBox.className = "message";
+messageBox.textContent = "";
+
+const payload = {
+worker,
+site: jobsite,
+action: selectedAction,
+submittedAt: new Date().toISOString()
+};
+
+try {
+const response = await fetch(WEBHOOK_URL, {
+method: "POST",
+headers: {
+"Content-Type": "application/json",
+"Accept": "application/json"
+},
+body: JSON.stringify(payload)
+});
+
+if (!response.ok) {
+throw new Error(`HTTP ${response.status}`);
+}
+
+showMessage(`${selectedAction} submitted successfully for ${worker} at ${jobsite}.`, "success");
+workerName.value = "";
+setAction("IN");
+} catch (error) {
+console.error("Submission error:", error);
+showMessage("Submission failed. Please try again.", "error");
+} finally {
+submitBtn.disabled = false;
+submitBtn.textContent = "Submit";
+}
+});
+</script>
+</body>
+</html>
